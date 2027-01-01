@@ -28,6 +28,18 @@ The new algorithms ``hpx::experimental::inclusive_scan_by_key`` and
 equal keys on its own. They take the same arguments as the algorithms of the
 same names in Thrust, and execution policies as all algorithms of |hpx|.
 
+Distributed set union
+=====================
+
+``hpx::set_union`` accepts sorted ``partitioned_vector`` ranges. With a
+parallel policy and stateless comparator and projections, it counts disjoint
+key intervals on the input localities, then rereads them and sends bounded
+result blocks directly to destination owners. Sequenced policies, stateful
+callables, inputs of at most 1 MiB, one-locality runs, and unsplittable key
+intervals retain the coordinator merge path. The 1 MiB limit is a setup-cost
+heuristic. Inputs must remain unchanged between the count and write passes.
+Output already written is not rolled back if a later operation fails.
+
 Modules in other repositories
 =============================
 
