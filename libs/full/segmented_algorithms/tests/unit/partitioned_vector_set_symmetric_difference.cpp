@@ -257,8 +257,9 @@ int main()
     run_case(
         hpx::execution::par(hpx::execution::task), first, second, localities);
 
-    std::vector<int> many1(17000);
-    std::vector<int> many2(17000);
+    // More than 1 MiB of input exercises the distributed count/write path.
+    std::vector<int> many1(150000);
+    std::vector<int> many2(150000);
     std::iota(many1.begin(), many1.end(), 0);
     std::iota(many2.begin(), many2.end(), 0);
     for (auto& value : many1)
