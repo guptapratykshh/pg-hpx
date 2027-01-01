@@ -48,6 +48,7 @@ namespace hpx::segmented {
     HPX_CXX_EXPORT template <typename ExPolicy, typename SegIter,
         typename OutIter>
         requires(hpx::execution_policy<ExPolicy> &&
+            !hpx::execution_policy_has_scheduler_executor_v<ExPolicy> &&
             hpx::segmented_iterator<SegIter> &&
             hpx::segmented_iterator<OutIter>)
     hpx::parallel::util::detail::algorithm_result_t<ExPolicy, OutIter>
