@@ -105,6 +105,40 @@ void test_empty_range(std::vector<hpx::id_type> const& localities)
     }
 }
 
+void test_multiple_same_locality_partitions(
+    std::vector<hpx::id_type> const& localities)
+{
+    for (std::ptrdiff_t n : {1, 2, 4, 5})
+    {
+        hpx::partitioned_vector<int> values(10,
+            hpx::explicit_container_layout({2, 3, 3, 2},
+                {localities.front(), localities.front(), localities.back(),
+                    localities.back()}));
+        for (std::size_t i = 0; i != values.size(); ++i)
+        {
+            values[i] = static_cast<int>(i + 1);
+        }
+
+        auto result = hpx::shift_right(
+            hpx::execution::par, values.begin() + 1, values.begin() + 9, n);
+        check_result(values, n, result);
+    }
+}
+
+void test_single_partition(std::vector<hpx::id_type> const& localities)
+{
+    hpx::partitioned_vector<int> values(
+        10, hpx::explicit_container_layout({10}, {localities.front()}));
+    for (std::size_t i = 0; i != values.size(); ++i)
+    {
+        values[i] = static_cast<int>(i + 1);
+    }
+
+    auto result = hpx::shift_right(
+        hpx::execution::par, values.begin() + 1, values.begin() + 9, 3);
+    check_result(values, 3, result);
+}
+
 int main()
 {
     auto const localities = hpx::find_all_localities();
@@ -123,6 +157,8 @@ int main()
     test_shift_right_without_policy(false, localities);
     test_shift_right_without_policy(true, localities);
     test_shift_right_without_policy(char{2}, localities);
+    test_multiple_same_locality_partitions(localities);
+    test_single_partition(localities);
 
     return hpx::util::report_errors();
 }

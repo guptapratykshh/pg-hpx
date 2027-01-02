@@ -10,9 +10,11 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/async_local.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/parallel/segmented_algorithms/detail/capture_dispatch.hpp>
 #include <hpx/parallel/segmented_algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/segmented_algorithms/detail/shift.hpp>
 #include <hpx/parallel/segmented_algorithms/detail/transfer.hpp>
 
 #include <cstddef>
@@ -26,7 +28,7 @@
 
 namespace hpx::parallel::detail {
 
-    template <typename ExPolicy, typename SegIter, typename Size>
+    HPX_CXX_EXPORT template <typename ExPolicy, typename SegIter, typename Size>
     SegIter segmented_shift_right(
         ExPolicy const& policy, SegIter first, SegIter last, Size n)
     {
@@ -52,6 +54,17 @@ namespace hpx::parallel::detail {
 
         auto const offset = static_cast<difference_type>(n);
         SegIter result = std::next(first, offset);
+        // Dispatching partition actions requires a policy whose executor can
+        // be reconstructed during action deserialization.
+        if constexpr (hpx::is_parallel_execution_policy_v<ExPolicy> &&
+            std::is_default_constructible_v<std::decay_t<ExPolicy>>)
+        {
+            if (shift_by_partition<true>(
+                    policy, first, last, static_cast<std::size_t>(offset)))
+            {
+                return result;
+            }
+        }
         SegIter source_end = std::prev(last, offset);
         SegIter destination_end = last;
         std::size_t remaining = static_cast<std::size_t>(distance - offset);
@@ -89,14 +102,36 @@ namespace hpx::parallel::detail {
             hpx::id_type const source_id = traits::get_id(source_segment);
             hpx::id_type const destination_id =
                 traits::get_id(destination_segment);
-            std::vector<indexed_partition_range<local_iterator>> ranges{
-                {0, {source_id, source_local_begin, source_local_end}}};
-            auto captured = get_capture_result<ExPolicy>(
-                capture_move_async<value_type, local_iterator>(
-                    source_id, HPX_MOVE(ranges)));
-            dispatch(destination_id,
-                captured_move<local_iterator, local_iterator>{}, policy,
-                is_seq{}, HPX_MOVE(captured.values), destination_local_begin);
+            if (get_partition_locality(source_id) ==
+                get_partition_locality(destination_id))
+            {
+                if (source_id == destination_id)
+                {
+                    dispatch(destination_id,
+                        shift_local_chunk<local_iterator, true>{}, policy,
+                        is_seq{}, source_local_begin, source_local_end,
+                        destination_local_end);
+                }
+                else
+                {
+                    dispatch(destination_id,
+                        shift_local_chunk<local_iterator, true>{}, policy,
+                        std::true_type{}, source_local_begin, source_local_end,
+                        destination_local_end);
+                }
+            }
+            else
+            {
+                std::vector<indexed_partition_range<local_iterator>> ranges{
+                    {0, {source_id, source_local_begin, source_local_end}}};
+                auto captured = get_capture_result<ExPolicy>(
+                    capture_move_async<value_type, local_iterator>(
+                        source_id, HPX_MOVE(ranges)));
+                dispatch(destination_id,
+                    captured_move<local_iterator, local_iterator>{}, policy,
+                    is_seq{}, HPX_MOVE(captured.values),
+                    destination_local_begin);
+            }
 
             std::advance(source_end, -static_cast<difference_type>(count));
             std::advance(destination_end, -static_cast<difference_type>(count));
@@ -124,8 +159,8 @@ namespace hpx::segmented {
     }
 
     /// Shift a segmented range right with the given execution policy.
-    /// Chunks complete in descending order to preserve overlapping values;
-    /// a parallel policy can parallelize work within each chunk.
+    /// Short shifts run partition-local moves concurrently. Larger shifts
+    /// process chunks in descending order to preserve overlapping values.
     /// This overload accepts policies without a scheduler executor.
     /// \param policy The execution policy used for the shifted chunks.
     /// \param first The beginning of the range.
@@ -144,11 +179,13 @@ namespace hpx::segmented {
     {
         if constexpr (hpx::is_async_execution_policy_v<std::decay_t<ExPolicy>>)
         {
-            return hpx::async([policy = HPX_FORWARD(ExPolicy, policy), first,
-                                  last, n]() mutable {
-                return hpx::parallel::detail::segmented_shift_right(
-                    policy(hpx::execution::non_task), first, last, n);
-            });
+            auto executor = policy.executor();
+            return hpx::async(executor,
+                [policy = HPX_FORWARD(ExPolicy, policy), first, last,
+                    n]() mutable {
+                    return hpx::parallel::detail::segmented_shift_right(
+                        policy(hpx::execution::non_task), first, last, n);
+                });
         }
         else
         {
