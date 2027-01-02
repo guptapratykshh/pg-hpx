@@ -75,8 +75,8 @@ bool is_first_copy_error(std::exception_ptr error)
     }
     catch (...)
     {
+        return false;
     }
-    return false;
 }
 
 #if defined(HPX_HAVE_STATIC_LINKING)
@@ -151,8 +151,9 @@ void test_rotate_copy_without_policy(
         input[i] = static_cast<int>(i + 1);
     }
 
-    auto verify_case = [&](std::size_t first, std::size_t middle,
-                           std::size_t last, std::vector<int> const& expected) {
+    auto verify_case = [&](std::ptrdiff_t first, std::ptrdiff_t middle,
+                           std::ptrdiff_t last,
+                           std::vector<int> const& expected) {
         for (std::size_t i = 0; i != output.size(); ++i)
         {
             output[i] = -1;
@@ -209,6 +210,7 @@ void test_first_copy_error_reaches_future(
     catch (...)
     {
         // A task policy must deliver the failure through its future.
+        HPX_TEST(false);
     }
     HPX_TEST(returned_future);
     HPX_TEST(future_failed);
