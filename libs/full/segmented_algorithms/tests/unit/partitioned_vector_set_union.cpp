@@ -25,6 +25,11 @@
 #include <type_traits>
 #include <vector>
 
+#if defined(HPX_HAVE_STATIC_LINKING)
+HPX_REGISTER_PARTITIONED_VECTOR(int)
+HPX_REGISTER_PARTITIONED_VECTOR(double)
+#endif
+
 struct lifecycle_parameters
 {
     std::reference_wrapper<std::atomic<int>> begin;
@@ -91,6 +96,22 @@ namespace {
         {
             return value;
         }
+    };
+
+    struct cross_only_less
+    {
+        bool operator()(int left, double right) const
+        {
+            return left < right;
+        }
+
+        bool operator()(double left, int right) const
+        {
+            return left < right;
+        }
+
+        bool operator()(int, int) const = delete;
+        bool operator()(double, double) const = delete;
     };
 
     template <typename T>
@@ -221,6 +242,14 @@ namespace {
         HPX_TEST(result.in1 == first.end());
         HPX_TEST(result.in2 == second.end());
         HPX_TEST(result.out == std::next(output.begin(), 7));
+        HPX_TEST(collect_values(output) ==
+            std::vector<double>({1, 2, 3, 3, 4, 7, 8, -1}));
+
+        assign_values(output, std::vector<double>(8, -1.0));
+        auto cross_only = hpx::ranges::set_union(hpx::execution::par,
+            first.begin(), first.end(), second.begin(), second.end(),
+            output.begin(), cross_only_less{});
+        HPX_TEST(cross_only.out == std::next(output.begin(), 7));
         HPX_TEST(collect_values(output) ==
             std::vector<double>({1, 2, 3, 3, 4, 7, 8, -1}));
     }
