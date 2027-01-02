@@ -32,11 +32,12 @@ Distributed set union
 =====================
 
 ``hpx::set_union`` accepts sorted ``partitioned_vector`` ranges. With a
-parallel policy and stateless comparator and projections, it counts disjoint
-key intervals on the input localities, then rereads them and sends bounded
-result blocks directly to destination owners. Sequenced policies, stateful
-callables, inputs of at most 1 MiB, one-locality runs, and unsplittable key
-intervals retain the coordinator merge path. The 1 MiB limit is a setup-cost
+parallel policy and empty, trivially copyable comparator and projections
+that also support same-type key comparisons, it counts disjoint key intervals
+on the input localities, then rereads them and sends bounded result blocks
+directly to destination owners. Sequenced policies, other callables, inputs
+of at most 1 MiB, one-locality runs, and unsplittable key intervals retain
+the coordinator merge path. The 1 MiB limit is a setup-cost
 heuristic. Inputs must remain unchanged between the count and write passes.
 Output already written is not rolled back if a later operation fails.
 

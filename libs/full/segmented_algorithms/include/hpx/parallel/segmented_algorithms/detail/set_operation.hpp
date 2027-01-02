@@ -23,6 +23,7 @@
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <concepts>
 #include <exception>
 #include <functional>
 #include <iterator>
@@ -38,6 +39,17 @@ namespace hpx::parallel::detail {
     // Keep each parcel and the coordinator's buffers bounded independently of
     // the number of elements in the distributed input ranges.
     inline constexpr std::size_t segmented_set_block_elements = 16384;
+
+    // Splitter searches compare sampled keys with values from the same input.
+    // The merge itself only needs comparisons between the two input types.
+    HPX_CXX_EXPORT template <typename Iter, typename Comp, typename Proj>
+    concept segmented_set_splitter_compatible = requires(Comp& comp, Proj& proj,
+        typename std::iterator_traits<Iter>::value_type const& value) {
+        {
+            std::invoke(
+                comp, std::invoke(proj, value), std::invoke(proj, value))
+        } -> std::convertible_to<bool>;
+    };
 
     HPX_CXX_EXPORT template <typename ExPolicy, typename Iter>
     class segmented_set_input_stream
@@ -794,7 +806,10 @@ namespace hpx::parallel::detail {
                         !std::is_empty_v<Proj1> ||
                         !std::is_trivially_copyable_v<Proj1> ||
                         !std::is_empty_v<Proj2> ||
-                        !std::is_trivially_copyable_v<Proj2>)
+                        !std::is_trivially_copyable_v<Proj2> ||
+                        !segmented_set_splitter_compatible<Iter1, Comp,
+                            Proj1> ||
+                        !segmented_set_splitter_compatible<Iter2, Comp, Proj2>)
                     {
                         return run_segmented_set_operation<Kind, policy_type>(
                             first1, last1, first2, last2, dest, comp, proj1,
