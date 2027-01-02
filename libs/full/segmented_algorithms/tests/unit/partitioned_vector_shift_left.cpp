@@ -13,6 +13,7 @@
 #include <hpx/modules/segmented_algorithms.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <functional>
@@ -158,6 +159,14 @@ void test_without_policy(std::vector<hpx::id_type> const& localities)
     {
         HPX_TEST_EQ(static_cast<int>(values[i]), static_cast<int>(i + 4));
     }
+    HPX_TEST(
+        hpx::shift_left(values.begin(), values.end(), false) == values.end());
+    HPX_TEST(hpx::shift_left(values.begin(), values.end(), true) ==
+        values.begin() + 7);
+    HPX_TEST_EQ(static_cast<int>(values[0]), 5);
+    HPX_TEST(hpx::shift_left(values.begin(), values.end(), char{2}) ==
+        values.begin() + 6);
+    HPX_TEST_EQ(static_cast<int>(values[0]), 7);
 }
 
 void test_scheduler_policy(std::vector<hpx::id_type> const& localities)
@@ -183,6 +192,66 @@ void test_scheduler_policy(std::vector<hpx::id_type> const& localities)
     for (std::size_t i = 0; i != 6; ++i)
     {
         HPX_TEST_EQ(static_cast<int>(values[i]), static_cast<int>(i + 3));
+    }
+}
+
+template <typename ExPolicy>
+void test_multiple_partitions(
+    ExPolicy policy, std::vector<hpx::id_type> const& localities)
+{
+    for (std::size_t const n :
+        {std::size_t{1}, std::size_t{2}, std::size_t{4}, std::size_t{5}})
+    {
+        hpx::partitioned_vector<int> values(12,
+            hpx::explicit_container_layout({2, 3, 4, 3},
+                {localities.front(), localities.back(), localities.front(),
+                    localities.back()}));
+        std::vector<int> expected(values.size());
+        for (std::size_t i = 0; i != values.size(); ++i)
+        {
+            values[i] = static_cast<int>(i);
+            expected[i] = static_cast<int>(i);
+        }
+
+        auto const expected_end =
+            std::shift_left(expected.begin(), expected.end(), n);
+        auto result = hpx::shift_left(policy, values.begin(), values.end(), n);
+        auto const actual_end = [&] {
+            if constexpr (hpx::is_async_execution_policy_v<ExPolicy>)
+                return result.get();
+            else
+                return result;
+        }();
+        auto const retained =
+            static_cast<std::size_t>(expected_end - expected.begin());
+        HPX_TEST(actual_end ==
+            values.begin() + static_cast<std::ptrdiff_t>(retained));
+        for (std::size_t i = 0; i != retained; ++i)
+        {
+            HPX_TEST_EQ(static_cast<int>(values[i]), expected[i]);
+        }
+    }
+}
+
+template <typename ExPolicy>
+void test_single_partition(
+    ExPolicy policy, std::vector<hpx::id_type> const& localities)
+{
+    hpx::partitioned_vector<int> values(
+        8, hpx::explicit_container_layout({8}, {localities.front()}));
+    for (std::size_t i = 0; i != values.size(); ++i)
+    {
+        values[i] = static_cast<int>(i + 1);
+    }
+
+    auto result = hpx::shift_left(policy, values.begin(), values.end(), 3);
+    if constexpr (hpx::is_async_execution_policy_v<ExPolicy>)
+        HPX_TEST(result.get() == values.begin() + 5);
+    else
+        HPX_TEST(result == values.begin() + 5);
+    for (std::size_t i = 0; i != 5; ++i)
+    {
+        HPX_TEST_EQ(static_cast<int>(values[i]), static_cast<int>(i + 4));
     }
 }
 
@@ -217,5 +286,11 @@ int main()
         localities);
     HPX_TEST(par_unseq_calls.load() != 0);
     test_scheduler_policy(localities);
+    test_multiple_partitions(hpx::execution::par, localities);
+    test_multiple_partitions(
+        hpx::execution::par(hpx::execution::task), localities);
+    test_single_partition(hpx::execution::par, localities);
+    test_single_partition(
+        hpx::execution::par(hpx::execution::task), localities);
     return hpx::util::report_errors();
 }
