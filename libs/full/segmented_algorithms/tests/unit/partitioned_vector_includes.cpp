@@ -24,17 +24,25 @@
 
 #if defined(HPX_HAVE_STATIC_LINKING)
 HPX_REGISTER_PARTITIONED_VECTOR(int)
+HPX_REGISTER_PARTITIONED_VECTOR(double)
 #endif
 
 struct lifecycle_parameters
 {
     std::reference_wrapper<std::atomic<int>> begin;
+    std::reference_wrapper<std::atomic<int>> scheduled;
     std::reference_wrapper<std::atomic<int>> end;
 
     template <typename Executor>
     void mark_begin_execution(Executor&&) const noexcept
     {
         ++begin.get();
+    }
+
+    template <typename Executor>
+    void mark_end_of_scheduling(Executor&&) const noexcept
+    {
+        ++scheduled.get();
     }
 
     template <typename Executor>
@@ -51,6 +59,22 @@ struct hpx::execution::experimental::is_executor_parameters<
 };
 
 namespace {
+
+    struct cross_only_less
+    {
+        bool operator()(int left, double right) const
+        {
+            return left < right;
+        }
+
+        bool operator()(double left, int right) const
+        {
+            return left < right;
+        }
+
+        bool operator()(int, int) const = delete;
+        bool operator()(double, double) const = delete;
+    };
 
     void assign(
         hpx::partitioned_vector<int>& range, std::vector<int> const& values)
@@ -197,12 +221,14 @@ namespace {
             second.begin(), second.end()));
 
         std::atomic<int> begun{0};
+        std::atomic<int> scheduled{0};
         std::atomic<int> ended{0};
-        auto const params =
-            lifecycle_parameters{std::ref(begun), std::ref(ended)};
+        auto const params = lifecycle_parameters{
+            std::ref(begun), std::ref(scheduled), std::ref(ended)};
         HPX_TEST(hpx::includes(hpx::execution::par.with(params), first.begin(),
             first.end(), second.begin(), second.end()));
         HPX_TEST_EQ(begun.load(), 1);
+        HPX_TEST_EQ(scheduled.load(), 1);
         HPX_TEST_EQ(ended.load(), 1);
 
         for (std::size_t position : {std::size_t(0), size / 2, size - 1})
@@ -227,6 +253,55 @@ namespace {
             repeated_first.end(), repeated_second.begin(),
             repeated_second.end()));
     }
+
+    struct stateful_less
+    {
+        int offset;
+
+        bool operator()(int left, int right) const
+        {
+            return left + offset < right + offset;
+        }
+    };
+
+    void test_cross_only_comparator(std::vector<hpx::id_type> const& localities)
+    {
+        hpx::partitioned_vector<int> first(4,
+            hpx::explicit_container_layout(
+                {2, 2}, {localities[0], localities[1]}));
+        hpx::partitioned_vector<double> second(2,
+            hpx::explicit_container_layout(
+                {1, 1}, {localities[1], localities[0]}));
+        assign(first, {1, 3, 5, 7});
+        second[0] = 3.0;
+        second[1] = 7.0;
+        HPX_TEST(hpx::ranges::includes(hpx::execution::par, first.begin(),
+            first.end(), second.begin(), second.end(), cross_only_less{}));
+    }
+
+    void test_lifecycle_and_executor(
+        std::vector<hpx::id_type> const& localities)
+    {
+        hpx::partitioned_vector<int> first(4,
+            hpx::explicit_container_layout(
+                {2, 2}, {localities[0], localities[1]}));
+        hpx::partitioned_vector<int> second(2,
+            hpx::explicit_container_layout(
+                {1, 1}, {localities[1], localities[0]}));
+        assign(first, {1, 3, 5, 7});
+        assign(second, {3, 7});
+
+        std::atomic<int> begun{0};
+        std::atomic<int> scheduled{0};
+        std::atomic<int> ended{0};
+        auto const params = lifecycle_parameters{
+            std::ref(begun), std::ref(scheduled), std::ref(ended)};
+        HPX_TEST(hpx::includes(hpx::execution::seq.with(params), first.begin(),
+            first.end(), second.begin(), second.end(), stateful_less{5}));
+        HPX_TEST_EQ(begun.load(), 1);
+        HPX_TEST_EQ(scheduled.load(), 1);
+        HPX_TEST_EQ(ended.load(), 1);
+    }
 }    // namespace
 
 int main()
@@ -246,5 +321,7 @@ int main()
         localities);
     test_exception(localities);
     test_distributed_parts(localities);
+    test_cross_only_comparator(localities);
+    test_lifecycle_and_executor(localities);
     return hpx::util::report_errors();
 }

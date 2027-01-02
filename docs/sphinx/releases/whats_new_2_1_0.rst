@@ -47,7 +47,10 @@ Distributed set inclusion
 ``hpx::includes`` and ``hpx::ranges::includes`` accept sorted
 ``hpx::partitioned_vector`` iterator ranges. They support sequenced,
 parallel, and task policies, along with comparators and ranges projections.
-The comparison runs on the calling locality and fetches bounded input blocks.
+Parallel policies with empty, trivially copyable comparators and projections
+that support same-type key comparisons check disjoint intervals on
+input-owning localities. Sequenced policies and other callables compare on
+the calling locality, fetching bounded input blocks.
 
 Modules in other repositories
 =============================

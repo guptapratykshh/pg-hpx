@@ -177,21 +177,29 @@ namespace hpx::parallel::detail {
                     parameters_type, executor_type>
                     scoped_params(policy.parameters(), policy.executor());
 
-                if constexpr (std::is_empty_v<Comp> &&
-                    std::is_trivially_copyable_v<Comp> &&
-                    std::is_empty_v<Proj1> &&
-                    std::is_trivially_copyable_v<Proj1> &&
-                    std::is_empty_v<Proj2> &&
-                    std::is_trivially_copyable_v<Proj2>)
-                {
-                    return run_distributed_segmented_includes<policy_type>(
-                        first1, last1, first2, last2, comp, proj1, proj2);
-                }
-                else
-                {
-                    return run_segmented_includes<policy_type>(
-                        first1, last1, first2, last2, comp, proj1, proj2);
-                }
+                bool const result = [&] {
+                    if constexpr (!hpx::is_sequenced_execution_policy_v<
+                                      policy_type> &&
+                        std::is_empty_v<Comp> &&
+                        std::is_trivially_copyable_v<Comp> &&
+                        std::is_empty_v<Proj1> &&
+                        std::is_trivially_copyable_v<Proj1> &&
+                        std::is_empty_v<Proj2> &&
+                        std::is_trivially_copyable_v<Proj2> &&
+                        segmented_set_splitter_compatible<Iter1, Comp, Proj1> &&
+                        segmented_set_splitter_compatible<Iter2, Comp, Proj2>)
+                    {
+                        return run_distributed_segmented_includes<policy_type>(
+                            first1, last1, first2, last2, comp, proj1, proj2);
+                    }
+                    else
+                    {
+                        return run_segmented_includes<policy_type>(
+                            first1, last1, first2, last2, comp, proj1, proj2);
+                    }
+                }();
+                scoped_params.mark_end_of_scheduling();
+                return result;
             }
             catch (...)
             {
@@ -204,7 +212,8 @@ namespace hpx::parallel::detail {
         if constexpr (hpx::is_async_execution_policy_v<policy_type>)
             return hpx::async(policy.executor(), HPX_MOVE(run));
         else
-            return run();
+            return hpx::parallel::execution::sync_execute(
+                policy.executor(), HPX_MOVE(run));
     }
 }    // namespace hpx::parallel::detail
 
@@ -217,7 +226,7 @@ namespace hpx::segmented {
     /// Return whether the first sorted distributed range includes the second.
     /// Sorted ranges are cut at matching keys. Independent comparisons run
     /// on data-owning localities and stop after the first missing group.
-    /// Stateful comparators or projections use a bounded caller-local scan.
+    /// Sequenced policies and other callables use a bounded caller-local scan.
     HPX_CXX_EXPORT template <typename ExPolicy, typename Iter1, typename Iter2,
         typename Comp = hpx::parallel::detail::less>
         requires(hpx::execution_policy<ExPolicy> &&
